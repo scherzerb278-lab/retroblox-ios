@@ -1,0 +1,64 @@
+name: Build RetroBlox iOS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Fetch RetroBlox resources
+        run: |
+          set -euo pipefail
+          mkdir -p RetroBlox/Resources RetroBlox/Assets.xcassets/AppIcon.appiconset
+          BASE="https://retroblox-hrx6vz-preview.freebuff.site/ios-build"
+          curl -fsSL "$BASE/game-injection.js" -o RetroBlox/Resources/game-injection.js
+          curl -fsSL "$BASE/fit-script.js" -o RetroBlox/Resources/fit-script.js
+          curl -fsSL "$BASE/welcome.html" -o RetroBlox/Resources/welcome.html
+          curl -fsSL "$BASE/offline.html" -o RetroBlox/Resources/offline.html
+          curl -fsSL "$BASE/icon-1024.png" -o RetroBlox/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+          wc -c RetroBlox/Resources/* RetroBlox/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      - name: Build the unsigned app
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project RetroBlox.xcodeproj \
+            -scheme RetroBlox \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build | tee build.log | tail -n 60
+
+      - name: Package the unsigned IPA
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release-iphoneos/RetroBlox.app"
+          test -d "$APP"
+          rm -rf Payload RetroBlox-iOS-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/RetroBlox.app
+          zip -qry RetroBlox-iOS-unsigned.ipa Payload
+          ls -la RetroBlox-iOS-unsigned.ipa
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
+
+      - name: Upload the IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: retroblox-ios-unsigned-ipa
+          path: RetroBlox-iOS-unsigned.ipa
+          if-no-files-found: error
